@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chat</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f2f7;--card:#fff;--fg:#1d1b22;--me:#d9ccff}
+@media(prefers-color-scheme:dark){:root{--bg:#131218;--card:#232129;--fg:#eeeaf5;--me:#48367f}}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+header,footer{padding:8px;background:var(--card);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+header b{flex:1}
+#log{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:6px}
+.m{max-width:80%;padding:8px 10px;border-radius:12px;background:var(--card);align-self:flex-start;white-space:pre-wrap;overflow-wrap:anywhere}
+.me{background:var(--me);align-self:flex-end}
+.m img,.m video{max-width:100%;display:block}
+.m audio{max-width:100%}
+button,input{font:inherit;color:var(--fg);background:var(--bg);border:0;border-radius:8px;padding:8px 10px}
+#text{flex:1;min-width:140px}
+#emo{width:100%;display:none}
+</style>
+</head>
+<body>
+<header><b id="status">Jud raha hai…</b><button id="bell">🔔 Notification on</button><button id="wipe">🗑 Sab delete</button><button id="copy">🔗 Link copy</button></header>
+<div id="log"></div>
+<footer>
+<div id="emo"></div>
+<button id="eb">😊</button>
+<button id="attach">📎</button><input type="file" id="file" hidden>
+<button id="mic">🎤</button>
+<input id="text" placeholder="Message likho" autocomplete="off">
+<button id="send">➤</button>
+</footer>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+if(location.hash.length<10) location.hash=crypto.randomUUID().replace(/-/g,'');
+const SB_URL='https://jmzgitarpbxqsycrusiz.supabase.co';
+const SB_KEY='sb_publishable_aU-MwTKIIGmPFgC_vkFCFw_FjQTRi8Q';
+let unread=0,rec,audioCtx,db,ch,id,key,last=0,live=false,busy=false,again=false;
+const secret=location.hash.slice(1);
+const me=localStorage.me||(localStorage.me=crypto.randomUUID());
+const hash=t=>crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));
+const b64=buf=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(',')[1]);f.readAsDataURL(new Blob([buf]))});
+const unb64=async t=>(await fetch('data:application/octet-stream;base64,'+t)).arrayBuffer();
+
+function add(node,mine){
+  const d=document.createElement('div');d.className='m'+(mine?' me':'');d.append(node);
+  $('log').append(d);$('log').scrollTop=1e9;
+}
+function alertMe(msg){
+  if(document.hasFocus()) return;
+  document.title='('+(++unread)+') Chat';
+  if(window.Notification&&Notification.permission==='granted'){
+    try{new Notification(msg,{requireInteraction:true}).onclick=()=>window.focus()}catch(e){}
+  }
+  if(audioCtx){const o=audioCtx.createOscillator();o.connect(audioCtx.destination);o.start();o.stop(audioCtx.currentTime+.25)}
+}
+onfocus=()=>{unread=0;document.title='Chat'};
+
+function showFile(f,mine){
+  const url=URL.createObjectURL(new Blob([f.buf],{type:f.type}));
+  const kind=f.type.split('/')[0];
+  const box=document.createElement('div');
+  if(['image','video','audio'].includes(kind)){
+    const el=document.createElement(kind==='image'?'img':kind);
+    el.src=url;el.controls=true;box.append(el);
+  }
+  const a=document.createElement('a');a.href=url;a.download=f.name;a.textContent='⬇ '+f.name;a.style.color='inherit';
+  box.append(a);add(box,mine);
+}
+async function post(obj){
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const enc=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(obj)));
+  const {error}=await db.from('msgs').insert({room:id,sender:me,iv:await b64(iv),data:await b64(enc)});
+  if(error){alert('Message nahi gaya: '+error.message);return false}
+  ch.send({type:'broadcast',event:'new',payload:{}});
+  pull();return true;
+}
+async function render(m){
+  const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:await unb64(m.iv)},key,await unb64(m.data));
+  const d=JSON.parse(new TextDecoder().decode(raw)),mine=m.sender===me;
+  if(d.t==='text') add(d.v,mine); else showFile({name:d.name,type:d.type,buf:await unb64(d.data)},mine);
+  if(live&&!mine) alertMe('Naya message');
+}
+async function pull(){
+  if(busy){again=true;return}
+  busy=true;
+  try{
+    let rows;
+    do{
+      again=false;
+      const {data,error}=await db.from('msgs').select('*').eq('room',id).gt('id',last).order('id').limit(20);
+      if(error) throw error;
+      rows=data;
+      for(const m of rows){last=m.id;await render(m).catch(console.error)}
+    }while(rows.length===20||again);
+    live=true;
+  }catch(e){console.error(e);$('status').textContent='⚠️ Database se jud nahi paa raha'}
+  busy=false;
+}
+const clearLog=()=>$('log').replaceChildren();
+(async()=>{
+  id=[...new Uint8Array(await hash('id'+secret))].map(x=>x.toString(16).padStart(2,'0')).join('');
+  key=await crypto.subtle.importKey('raw',await hash('key'+secret),'AES-GCM',false,['encrypt','decrypt']);
+  db=supabase.createClient(SB_URL,SB_KEY,{global:{headers:{'x-room':id}},realtime:{worker:true}});
+  let was=false;
+  ch=db.channel('room-'+id,{config:{presence:{key:me}}});
+  ch.on('broadcast',{event:'new'},pull)
+    .on('broadcast',{event:'wipe'},clearLog)
+    .on('presence',{event:'sync'},()=>{
+      const on=Object.keys(ch.presenceState()).some(k=>k!==me);
+      $('status').textContent=on?'🟢 Online':'⚪ Offline (message phir bhi bhej sakte ho)';
+      if(on&&!was) alertMe('Online aa gaye');
+      was=on;
+    })
+    .subscribe(s=>{if(s==='SUBSCRIBED'){ch.track({});pull()}});
+  pull();
+  setInterval(pull,5000);
+})();
+$('wipe').onclick=async()=>{
+  if(!db||!confirm('Dono taraf se sab messages delete karein?')) return;
+  const {error}=await db.from('msgs').delete().eq('room',id);
+  if(error) return alert(error.message);
+  clearLog();ch.send({type:'broadcast',event:'wipe',payload:{}});
+};
+
+function sendText(){
+  const v=$('text').value.trim();
+  if(!v||!db) return;
+  $('text').value='';
+  post({t:'text',v}).then(ok=>{if(!ok)$('text').value=v});
+}
+async function sendFile(blob,name){
+  if(!db) return;
+  if(blob.size>4e6) return alert('4 MB se chhoti file bhejo');
+  post({t:'file',name,type:blob.type,data:await b64(blob)});
+}
+$('send').onclick=sendText;
+$('text').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)sendText()};
+$('attach').onclick=()=>$('file').click();
+$('file').onchange=e=>{const f=e.target.files[0];if(f)sendFile(f,f.name);e.target.value=''};
+$('mic').onclick=async()=>{
+  if(rec){rec.stop();return}
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({audio:true});
+    const parts=[];rec=new MediaRecorder(s);
+    rec.ondataavailable=e=>parts.push(e.data);
+    rec.onstop=()=>{
+      s.getTracks().forEach(t=>t.stop());
+      const type=rec.mimeType;rec=null;$('mic').textContent='🎤';
+      sendFile(new Blob(parts,{type}),'voice.'+(type.includes('mp4')?'m4a':'webm'));
+    };
+    rec.start();$('mic').textContent='⏹ Bhejo';
+  }catch(e){alert('Mic ki permission do')}
+};
+for(const x of '😀😂😍🥰😘😊😉😎🥺😢😭😡🤗🤔🙈❤️💕💔👍🙏🔥🎉🌹✨'.match(/\p{Extended_Pictographic}\uFE0F?/gu)){
+  const b=document.createElement('button');b.textContent=x;
+  b.onclick=()=>{$('text').value+=x;$('text').focus()};$('emo').append(b);
+}
+$('eb').onclick=()=>$('emo').style.display=$('emo').style.display==='block'?'none':'block';
+$('bell').onclick=async()=>{
+  audioCtx=audioCtx||new AudioContext();
+  if(!window.Notification) return alert('Is browser me notification nahi hai, sirf awaaz aayegi');
+  const p=await Notification.requestPermission();
+  $('bell').textContent=p==='granted'?'🔔 On hai':'🔕 Blocked';
+};
+$('copy').onclick=()=>navigator.clipboard.writeText(location.href).then(()=>$('copy').textContent='✅ Copied',()=>prompt('Link',location.href));
+</script>
+</body>
+</html>

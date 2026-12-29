@@ -20,15 +20,16 @@ header b{flex:1;min-width:150px}
 .act{display:flex;gap:6px;margin-top:6px}
 button,input{font:inherit;color:var(--fg);background:var(--bg);border:0;border-radius:8px;padding:8px 10px}
 #text{flex:1;min-width:140px}
-#emo,#reply{width:100%;display:none}
+#emo,#reply,#signs{width:100%;display:none}
+#signs{gap:6px;flex-wrap:wrap}
 #cover{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;align-items:center;justify-content:center;gap:8px}
 </style>
 </head>
 <body>
-<header><b id="status">Jud raha hai…</b><button id="bell">🔔</button><button id="lock" title="PIN lock">🔒</button><button id="auto">⏳ 24h: Off</button><button id="wipe">🗑</button><button id="copy">🔗</button></header>
+<header><b id="status">Jud raha hai…</b><button id="bell">🔔</button><button id="lock" title="PIN lock">🔒</button><button id="auto">⏳ 24h: Off</button><button id="trb"></button><button id="wipe">🗑</button><button id="copy">🔗</button></header>
 <div id="log"></div>
 <footer>
-<div id="emo"></div><button id="reply"></button>
+<div id="signs"></div><div id="emo"></div><button id="reply"></button>
 <button id="eb">😊</button><button id="attach">📎</button><input type="file" id="file" hidden><button id="mic">🎤</button>
 <input id="text" placeholder="Message likho" autocomplete="off"><button id="send">➤</button>
 </footer>
@@ -111,7 +112,18 @@ async function render(m){
   box.append(el('span','','heart'),info);
   box.onclick=e=>{if(!['A','VIDEO','AUDIO','BUTTON'].includes(e.target.tagName)) actions(box,mine,d)};
   $('log').append(box);$('log').scrollTop=1e9;
+  if(!mine&&d.t==='text'&&/[a-z]{2}/i.test(d.v)&&!localStorage.noTr) translate(box,d.v,true).then(()=>{if(!live)$('log').scrollTop=1e9});
   if(!mine){lastIn=m.id;if(live) alertMe('Naya message')}
+}
+async function translate(box,text,auto){
+  try{
+    const r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=hi&dt=t&dt=rm&q='+encodeURIComponent(text));
+    const parts=(await r.json())[0];
+    const hindi=parts.map(p=>p[0]||'').join('');
+    const roman=parts.map(p=>p[2]||'').join('').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+    box.querySelector('.tr')?.remove();
+    box.querySelector('small').before(el('div',(roman?roman+'\n':'')+hindi,'q tr'));
+  }catch(e){if(!auto) alert('Translate nahi ho paya')}
 }
 function actions(box,mine,d){
   const had=box.querySelector('.act');
@@ -119,6 +131,7 @@ function actions(box,mine,d){
   if(had) return;
   const bar=el('div','','act'),btn=(t,f)=>{const b=el('button',t);b.onclick=()=>{bar.remove();f()};bar.append(b)};
   btn('↩ Reply',()=>{quote=(d.t==='text'?d.v:d.name).slice(0,80);$('reply').textContent='↩ '+quote+'  ✖';$('reply').style.display='block';$('text').focus()});
+  if(d.t==='text') btn('🌐 Hindi',()=>translate(box,d.v));
   btn('❤️',()=>post({t:'react',to:Number(box.dataset.id)}));
   if(mine) btn('🗑 Delete',()=>remove(Number(box.dataset.id)));
   box.append(bar);
@@ -202,6 +215,7 @@ function clearReply(){quote='';$('reply').style.display='none'}
 $('reply').onclick=clearReply;
 function sendText(){
   const v=$('text').value.trim();
+  if(v==='/signs'){$('text').value='';editSigns();return}
   if(!v||!db) return;
   const q=quote;$('text').value='';clearReply();
   post({t:'text',v,q}).then(ok=>{if(!ok)$('text').value=v});
@@ -212,6 +226,21 @@ async function sendFile(blob,name){
   const q=quote;clearReply();
   post({t:'file',name,type:blob.type,data:await b64(blob),q});
 }
+function showSigns(){
+  const list=(localStorage.signs||'').split(',').map(x=>x.split('=')).filter(x=>x[1]);
+  $('signs').replaceChildren(...list.map(([sign,meaning])=>{
+    const b=el('button',sign.trim()+' '+meaning.trim());
+    b.onclick=()=>{if(db) post({t:'text',v:sign.trim()})};
+    return b;
+  }));
+  $('signs').style.display=list.length?'flex':'none';
+}
+function editSigns(){
+  const v=prompt('Sign=Matlab, comma se alag karo (khali karne par list hat jayegi)',localStorage.signs||'');
+  if(v===null) return;
+  localStorage.signs=v;showSigns();
+}
+showSigns();
 $('send').onclick=sendText;
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)sendText()};
 $('text').oninput=()=>{if(Date.now()-typedAt>2000){typedAt=Date.now();send('typing')}};
@@ -239,6 +268,12 @@ $('bell').onclick=async()=>{
   audioCtx=audioCtx||new AudioContext();
   if(!window.Notification) return alert('Sirf awaaz aayegi');
   $('bell').textContent=await Notification.requestPermission()==='granted'?'🔔 On':'🔕 Blocked';
+};
+const trLabel=()=>$('trb').textContent='🌐 '+(localStorage.noTr?'Off':'On');
+trLabel();
+$('trb').onclick=()=>{
+  if(localStorage.noTr) delete localStorage.noTr;else localStorage.noTr='1';
+  trLabel();
 };
 const autoLabel=()=>$('auto').textContent='⏳ 24h: '+(localStorage.auto?'On':'Off');
 autoLabel();

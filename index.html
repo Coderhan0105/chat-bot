@@ -26,7 +26,7 @@ button,input{font:inherit;color:var(--fg);background:var(--bg);border:0;border-r
 </style>
 </head>
 <body>
-<header><b id="status">Jud raha hai…</b><button id="bell">🔔</button><button id="lock" title="PIN lock">🔒</button><button id="auto">⏳ 24h: Off</button><button id="trb"></button><button id="wipe">🗑</button><button id="copy">🔗</button></header>
+<header><b id="status">Jud raha hai…</b><button id="bell">🔔</button><button id="lock" title="PIN lock">🔒</button><button id="auto">⏳ 24h: Off</button><button id="wipe">🗑</button><button id="copy">🔗</button></header>
 <div id="log"></div>
 <footer>
 <div id="signs"></div><div id="emo"></div><button id="reply"></button>
@@ -112,8 +112,13 @@ async function render(m){
   box.append(el('span','','heart'),info);
   box.onclick=e=>{if(!['A','VIDEO','AUDIO','BUTTON'].includes(e.target.tagName)) actions(box,mine,d)};
   $('log').append(box);$('log').scrollTop=1e9;
-  if(!mine&&d.t==='text'&&/[a-z]{2}/i.test(d.v)&&!localStorage.noTr) translate(box,d.v,true).then(()=>{if(!live)$('log').scrollTop=1e9});
+  if(!mine&&d.t==='text'&&isEnglish(d.v)&&localStorage.tr) translate(box,d.v,true).then(()=>{if(!live)$('log').scrollTop=1e9});
   if(!mine){lastIn=m.id;if(live) alertMe('Naya message')}
+}
+function isEnglish(t){
+  const words=t.toLowerCase().match(/[a-z']+/g)||[];
+  const hits=words.filter(w=>/^(i|i'm|you|your|my|is|am|are|was|and|not|no|yes|want|think|just|love|miss|hate|how|what|why|when|where|have|will|can|with|about|of|for|it|this|that|good|morning|night|please|sorry|thank|thanks|don't|also|sometime)$/.test(w)).length;
+  return words.length>0&&hits/words.length>=0.4;
 }
 async function translate(box,text,auto){
   try{
@@ -131,7 +136,7 @@ function actions(box,mine,d){
   if(had) return;
   const bar=el('div','','act'),btn=(t,f)=>{const b=el('button',t);b.onclick=()=>{bar.remove();f()};bar.append(b)};
   btn('↩ Reply',()=>{quote=(d.t==='text'?d.v:d.name).slice(0,80);$('reply').textContent='↩ '+quote+'  ✖';$('reply').style.display='block';$('text').focus()});
-  if(d.t==='text') btn('🌐 Hindi',()=>translate(box,d.v));
+  if(d.t==='text'&&localStorage.tr) btn('🌐 Hindi',()=>translate(box,d.v));
   btn('❤️',()=>post({t:'react',to:Number(box.dataset.id)}));
   if(mine) btn('🗑 Delete',()=>remove(Number(box.dataset.id)));
   box.append(bar);
@@ -215,6 +220,10 @@ function clearReply(){quote='';$('reply').style.display='none'}
 $('reply').onclick=clearReply;
 function sendText(){
   const v=$('text').value.trim();
+  if(v==='/translate'){
+    if(localStorage.tr) delete localStorage.tr;else localStorage.tr='1';
+    $('text').value='';alert('Translate '+(localStorage.tr?'On':'Off'));location.reload();return;
+  }
   if(v==='/signs'){$('text').value='';editSigns();return}
   if(!v||!db) return;
   const q=quote;$('text').value='';clearReply();
@@ -268,12 +277,6 @@ $('bell').onclick=async()=>{
   audioCtx=audioCtx||new AudioContext();
   if(!window.Notification) return alert('Sirf awaaz aayegi');
   $('bell').textContent=await Notification.requestPermission()==='granted'?'🔔 On':'🔕 Blocked';
-};
-const trLabel=()=>$('trb').textContent='🌐 '+(localStorage.noTr?'Off':'On');
-trLabel();
-$('trb').onclick=()=>{
-  if(localStorage.noTr) delete localStorage.noTr;else localStorage.noTr='1';
-  trLabel();
 };
 const autoLabel=()=>$('auto').textContent='⏳ 24h: '+(localStorage.auto?'On':'Off');
 autoLabel();

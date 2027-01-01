@@ -34,6 +34,7 @@ button,input{font:inherit;color:var(--fg);background:var(--bg);border:0;border-r
 #keys button{font-size:24px;padding:18px;background:var(--card)}
 #game{display:none;flex-direction:column;align-items:center;gap:6px;padding:8px;max-height:60vh;overflow:auto;flex:none}
 #board{display:grid;gap:4px}
+#sfx[hidden]{display:none!important}
 #board button{width:42px;height:42px;padding:0;font-size:22px;background:var(--card)}
 #pinbar{text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:none}
 #cover{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;align-items:center;justify-content:center;gap:8px}
@@ -49,15 +50,16 @@ button,input{font:inherit;color:var(--fg);background:var(--bg);border:0;border-r
 </style>
 </head>
 <body>
-<header><b id="status">Jud raha hai…</b><button id="bell">🔔</button><button id="lock" title="Code set karo">🔒</button><button id="hide" title="Calculator">🙈</button><button id="play">🎮</button><button id="auto">⏳ 24h: Off</button><button id="find">🔍</button><button id="paint">🎨</button><button id="wipe">🗑</button><button id="copy">🔗</button></header>
+<header><b id="status">Jud raha hai…</b><button id="bell">🔔</button><button id="lock" title="Code set karo">🔒</button><button id="hide" title="Calculator">🙈</button><button id="play">🎮</button><button id="call">📞 Call</button><button id="end" hidden>✖ Kaato</button><audio id="remote" autoplay></audio><button id="auto">⏳ 24h: Off</button><button id="find">🔍</button><button id="paint">🎨</button><button id="wipe">🗑</button><button id="copy">🔗</button></header>
 <input id="search" placeholder="Search">
-<div id="theme">Mera rang <input type="color" id="color"><button id="wp">Wallpaper</button><button id="reset">Reset</button><input type="file" id="wpfile" accept="image/*" hidden></div>
+<div id="theme">Mera rang <input type="color" id="color"><button id="wp">Wallpaper</button><button id="reset">Reset</button><input type="file" id="wpfile" hidden></div>
 <button id="pinbar"></button>
 <div id="log"></div>
 <div id="game"><div><button id="g1">Tic-tac-toe</button> <button id="g2">4 in a row</button> <button id="new">Naya game</button></div><b id="turn"></b><div id="board"></div></div>
+<div id="sfx" hidden style="display:flex;gap:6px;flex-wrap:wrap;padding:8px"></div>
 <footer>
 <div id="signs"></div><div id="stick"></div><div id="emo"></div><button id="reply"></button>
-<button id="eb">😊</button><button id="st" title="Sticker/GIF">🎭</button><input type="file" id="add" accept="image/*" multiple hidden><button id="attach">📎</button><input type="file" id="file" hidden><button id="mic">🎤</button>
+<button id="eb">😊</button><button id="st" title="Sticker/GIF">🎭</button><input type="file" id="add" multiple hidden><button id="attach">📎</button><input type="file" id="file" hidden><button id="mic">🎤</button>
 <input id="text" placeholder="Message likho" autocomplete="off"><button id="send">➤</button>
 </footer>
 <div id="cover"><div id="screen">0</div><div id="keys"></div></div>
@@ -70,7 +72,7 @@ if(location.hash.length<10) location.hash=crypto.randomUUID().replace(/-/g,'');
 const secret=location.hash.slice(1);
 const me=localStorage.me||(localStorage.me=crypto.randomUUID());
 let unread=0,rec,audioCtx,db,ch,id,key,last=0,live=false,busy=false,again=false;
-let peerSeen=0,sentSeen=0,lastIn=0,peerAt=0,online=false,typingUntil=0,typedAt=0,quote='',pinned=0,covered=false,quiet=false;
+let peerSeen=0,sentSeen=0,lastIn=0,peerAt=0,online=false,typingUntil=0,typedAt=0,quote='',pinned=0,pc=null,mic=null,offerIn=null,ringT,covered=false,quiet=false;
 const hash=t=>crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));
 const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
 const b64=buf=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(',')[1]);f.readAsDataURL(new Blob([buf]))});
@@ -276,6 +278,7 @@ function expire(){
 let calc='',picking=false;
 const show=v=>$('screen').textContent=v||'0';
 function cover(){
+  if(pc||offerIn) hang(true);
   covered=true;calc='';show('');$('cover').style.display='flex';document.title='Calculator';
   document.querySelectorAll('audio,video').forEach(m=>m.pause());
   document.activeElement?.blur();
@@ -388,6 +391,8 @@ $('new').onclick=()=>{if(db) post({t:'game',g:game,c:-1})};
     .on('broadcast',{event:'wipe'},forgetAll)
     .on('broadcast',{event:'del'},({payload})=>{find(payload.n)?.remove();forget(payload.n)})
     .on('broadcast',{event:'typing'},()=>{typingUntil=Date.now()+3000;status();setTimeout(status,3100)})
+    .on('broadcast',{event:'sfx'},({payload})=>{if(pc&&!covered) playSound(payload.k)})
+    .on('broadcast',{event:'call'},({payload})=>signal(payload))
     .on('presence',{event:'sync'},()=>{
       const on=Object.keys(ch.presenceState()).some(k=>k!==me);
       if(on&&!online) alertMe('Online aa gaye');
@@ -480,6 +485,7 @@ $('st').onclick=()=>{
 };
 $('add').onchange=async e=>{
   for(const f of e.target.files){
+    if(!f.type.startsWith('image/')){alert(f.name+' image nahi hai');continue}
     if(f.size>1e6){alert(f.name+' 1 MB se badi hai');continue}
     if(!saveStickers([...saved(),'data:'+f.type+';base64,'+await b64(f)])) break;
   }
@@ -518,6 +524,83 @@ $('wpfile').onchange=async e=>{
   try{localStorage.wall='data:image/jpeg;base64,'+await b64(await shrink(f));theme()}catch(x){alert('Ye photo nahi lag payi')}
 };
 $('reset').onclick=()=>{delete localStorage.color;delete localStorage.wall;theme()};
+// voice call
+const callUI=(label,end)=>{$('call').textContent=label;$('end').hidden=!end;$('sfx').hidden=!pc};
+// awaazein: koi file nahi, browser khud banata hai
+function tone(type,f1,f2,at,len,vol=.3){
+  const t=audioCtx.currentTime+at,o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.type=type;o.frequency.setValueAtTime(f1,t);o.frequency.exponentialRampToValueAtTime(f2,t+len);
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+len);
+  o.connect(g).connect(audioCtx.destination);o.start(t);o.stop(t+len);
+}
+function noise(at,len,freq,vol=.6){
+  const t=audioCtx.currentTime+at,n=Math.ceil(audioCtx.sampleRate*len),buf=audioCtx.createBuffer(1,n,audioCtx.sampleRate),d=buf.getChannelData(0);
+  for(let i=0;i<n;i++) d[i]=(Math.random()*2-1)*(1-i/n)**2;
+  const src=audioCtx.createBufferSource(),f=audioCtx.createBiquadFilter(),g=audioCtx.createGain();
+  src.buffer=buf;f.type='bandpass';f.frequency.value=freq;g.gain.value=vol;
+  src.connect(f).connect(g).connect(audioCtx.destination);src.start(t);
+}
+const SOUNDS={
+  '👏 Taali':()=>{for(let i=0;i<28;i++) noise(i*.06+Math.random()*.03,.08,1200+Math.random()*900,.8)},
+  '💨 Fart':()=>{for(let i=0;i<14;i++) tone('sawtooth',90+Math.random()*50,50,i*.05,.07,.4)},
+  '😂 Hansi':()=>{for(let i=0;i<7;i++) tone('triangle',520-i*25,340-i*20,i*.16,.12)},
+  '🎉 Party':()=>{tone('square',390,400,0,.15,.2);tone('square',520,700,.18,.5,.2)},
+  '🥁 Drum':()=>{tone('sine',180,60,0,.18,.8);tone('sine',150,50,.2,.18,.8);noise(.45,.6,6000)},
+  '😘 Kiss':()=>{tone('sine',600,2200,0,.1);noise(.1,.08,2500)}
+};
+function playSound(k){
+  audioCtx=audioCtx||new AudioContext();audioCtx.resume();
+  SOUNDS[k]?.();
+}
+for(const k in SOUNDS){
+  const b=el('button',k);b.onclick=()=>{playSound(k);send('sfx',{k})};$('sfx').append(b);
+}
+function hang(tell){
+  clearTimeout(ringT);
+  if(tell) send('call',{from:me,type:'end'});
+  pc?.close();mic?.getTracks().forEach(t=>t.stop());
+  pc=mic=offerIn=null;$('remote').srcObject=null;callUI('📞 Call',false);
+}
+async function prepare(){
+  mic=await navigator.mediaDevices.getUserMedia({audio:true});
+  pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  mic.getTracks().forEach(t=>pc.addTrack(t,mic));
+  pc.ontrack=e=>$('remote').srcObject=e.streams[0];
+  const mine=pc;
+  pc.onconnectionstatechange=()=>{
+    if(mine!==pc) return;
+    if(pc.connectionState==='connected'){clearTimeout(ringT);callUI('🟢 Baat chal rahi',true)}
+    if(pc.connectionState==='failed'){hang(true);alert('Call nahi jud payi (network)')}
+  };
+}
+async function describe(type){
+  await pc.setLocalDescription(await pc[type==='offer'?'createOffer':'createAnswer']());
+  await new Promise(r=>{
+    const done=()=>{if(pc?.iceGatheringState==='complete') r()};
+    pc.addEventListener('icegatheringstatechange',done);done();setTimeout(r,3000);
+  });
+  if(pc) send('call',{from:me,type,sdp:pc.localDescription.sdp});
+}
+$('call').onclick=async()=>{
+  if(pc||!db) return;
+  if(!offerIn&&!online) return alert('Saamne wala online nahi hai');
+  try{
+    const offer=offerIn;offerIn=null;clearTimeout(ringT);
+    callUI(offer?'⏳ Jud raha…':'🔔 Ring ja rahi…',true);
+    await prepare();
+    if(offer){await pc.setRemoteDescription({type:'offer',sdp:offer});await describe('answer')}
+    else{ringT=setTimeout(()=>hang(true),40000);await describe('offer')}
+  }catch(e){hang(true);alert('Call nahi lagi. Mic ki permission check karo')}
+};
+$('end').onclick=()=>hang(true);
+async function signal(p){
+  if(p.from===me) return;
+  if(p.type==='end') hang(false);
+  else if(p.type==='offer'&&!pc){
+    offerIn=p.sdp;callUI('📞 Call uthao',true);alertMe('Call aa rahi hai');
+    clearTimeout(ringT);ringT=setTimeout(()=>hang(false),45000);
+  }else if(p.type==='answer'&&pc) await pc.setRemoteDescription({type:'answer',sdp:p.sdp}).catch(()=>hang(true));
+}
 $('send').onclick=sendText;
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)sendText()};
 $('text').oninput=()=>{if(Date.now()-typedAt>2000){typedAt=Date.now();send('typing')}};
